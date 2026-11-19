@@ -244,10 +244,10 @@ SRV6_FUNCTIONAL_CASES: t.Mapping[str, Srv6CaseAssessment] = types.MappingProxyTy
                     "configured MySID"
                 ),
                 (
-                    "IXIA observes complete loss while the ingress null-discard "
-                    "counter increases"
+                    "IXIA observes complete loss while every transmitted frame "
+                    "is accounted for by the ingress null-discard counter"
                 ),
-                "all possible R2 egress packet deltas remain below a strict bound",
+                "the stream-specific loss and discard evidence proves no loop/leak",
             ),
         ),
         "phase2:TC-113": Srv6CaseAssessment(

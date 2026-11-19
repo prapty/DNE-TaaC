@@ -2,6 +2,7 @@
 # pyre-unsafe
 """Integration tests for the standalone RBB core ECMP TestConfig."""
 
+import json
 import runpy
 import unittest
 from pathlib import Path
@@ -10,6 +11,7 @@ from unittest import mock
 from taac.testconfigs.routing.factories.qual_rbb.rbb_core_ecmp_test_config import (
     create_rbb_core_ecmp_test_config,
 )
+from taac.testconfigs.routing.util import bgp_rbb_constants as C
 from taac.testconfigs.routing.util.bgp_rbb_topology import (
     CorePortChannel,
     IxiaEdge,
@@ -69,6 +71,19 @@ class RbbCoreEcmpTestConfigTest(unittest.TestCase):
             )
         )
         self.assertEqual(len(config.basic_port_configs), 2)
+
+    def test_edge_route_recurses_through_ecmp_loopback(self) -> None:
+        with mock.patch.object(C, "EDGE_EBGP_ENABLED", True):
+            config = create_rbb_core_ecmp_test_config(_topology())
+
+        edge_params = [
+            json.loads(task.params.json_params)
+            for task in config.setup_tasks or []
+            if task.task_name == "rbb_edge_ebgp"
+        ]
+        self.assertEqual(len(edge_params), 2)
+        self.assertNotIn("ibgp_srv6_nexthop", edge_params[0])
+        self.assertEqual(edge_params[1]["ibgp_srv6_nexthop"], C.R2_LOOPBACK_V6)
 
     def test_explicit_selection_is_dependency_ordered(self) -> None:
         config = create_rbb_core_ecmp_test_config(

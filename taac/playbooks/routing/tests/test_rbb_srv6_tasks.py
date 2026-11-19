@@ -385,9 +385,9 @@ class RbbSrv6CounterDeltaTaskTest(unittest.IsolatedAsyncioTestCase):
         driver.async_run_cmd_on_shell = AsyncMock(return_value=output)
         return driver
 
-    def _task(self, shared):
+    def _task(self, shared, ixia=None):
         return RbbSrv6CounterDeltaTask(
-            hostname="rbb-r1", logger=MagicMock(), shared_data=shared
+            hostname="rbb-r1", ixia=ixia, logger=MagicMock(), shared_data=shared
         )
 
     def test_extract_accepts_comma_formatted_fboss_counters(self) -> None:
@@ -547,6 +547,75 @@ class RbbSrv6CounterDeltaTaskTest(unittest.IsolatedAsyncioTestCase):
             self.assertRaisesRegex(TestCaseFailure, "leaked onto an egress"),
         ):
             await self._task(shared).run(
+                {"hostname": "rbb-r1", "action": "assert", **spec}
+            )
+
+    async def test_correlates_exact_drop_delta_with_ixia_tx_frames(self) -> None:
+        shared: dict = {}
+        ixia = MagicMock()
+        ixia.get_latest_stats.return_value = [
+            {"identifier": "TC106", "tx_frames": 1000}
+        ]
+        spec = {
+            "counter_cmd": "show drop counter",
+            "counter_regex": r"drop\D*(\d+)",
+            "direction": "unknown_drop",
+            "traffic_item": "TC106",
+            "ixia_counter_field": "tx_frames",
+            "ixia_stats_cleared": True,
+            "min_delta": 100,
+            "min_ixia_value": 100,
+            "tolerance_percent": 0,
+            "absolute_tolerance": 0,
+        }
+        with patch(
+            _COUNTER_PATH, new_callable=AsyncMock, return_value=self._driver("drop 50")
+        ):
+            await self._task(shared, ixia).run(
+                {"hostname": "rbb-r1", "action": "snapshot", **spec}
+            )
+        with patch(
+            _COUNTER_PATH,
+            new_callable=AsyncMock,
+            return_value=self._driver("drop 1050"),
+        ):
+            await self._task(shared, ixia).run(
+                {"hostname": "rbb-r1", "action": "assert", **spec}
+            )
+        ixia.get_latest_stats.assert_called_once()
+
+    async def test_rejects_drop_delta_that_does_not_account_for_ixia_tx(self) -> None:
+        shared: dict = {}
+        ixia = MagicMock()
+        ixia.get_latest_stats.return_value = [
+            {"identifier": "TC106", "tx_frames": 1000}
+        ]
+        spec = {
+            "counter_cmd": "show drop counter",
+            "counter_regex": r"drop\D*(\d+)",
+            "direction": "unknown_drop",
+            "traffic_item": "TC106",
+            "ixia_counter_field": "tx_frames",
+            "ixia_stats_cleared": True,
+            "min_delta": 100,
+            "tolerance_percent": 0,
+            "absolute_tolerance": 0,
+        }
+        with patch(
+            _COUNTER_PATH, new_callable=AsyncMock, return_value=self._driver("drop 50")
+        ):
+            await self._task(shared, ixia).run(
+                {"hostname": "rbb-r1", "action": "snapshot", **spec}
+            )
+        with (
+            patch(
+                _COUNTER_PATH,
+                new_callable=AsyncMock,
+                return_value=self._driver("drop 550"),
+            ),
+            self.assertRaisesRegex(TestCaseFailure, "does not account"),
+        ):
+            await self._task(shared, ixia).run(
                 {"hostname": "rbb-r1", "action": "assert", **spec}
             )
 

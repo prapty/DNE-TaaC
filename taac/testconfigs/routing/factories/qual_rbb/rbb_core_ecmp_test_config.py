@@ -93,7 +93,16 @@ def create_rbb_core_ecmp_test_config(
         startup_checks=[],
         setup_tasks=(
             _dut_bootstrap_setup_tasks(r1, r2, topology, include_traffic=True)
-            + _edge_ebgp_setup_tasks(r1, r2, topology, include_traffic=True)
+            + _edge_ebgp_setup_tasks(
+                r1,
+                r2,
+                topology,
+                include_traffic=True,
+                # Resolve the IXIA-advertised prefix recursively through R2's
+                # loopback. Open/R installs that loopback over every equal-cost
+                # core path, which is the two-way ECMP object TC-08 validates.
+                traffic_ibgp_next_hop=C.R2_LOOPBACK_V6,
+            )
         ),
         teardown_tasks=(
             _edge_ebgp_teardown_tasks(r1, r2, include_traffic=True)

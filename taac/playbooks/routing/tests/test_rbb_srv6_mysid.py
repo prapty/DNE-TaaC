@@ -265,27 +265,44 @@ class RbbSrv6MySidTest(unittest.TestCase):
         tc106_counters = [p for n, p in _tasks(tc106) if n == "rbb_srv6_counter_delta"]
         self.assertEqual(
             {item["direction"] for item in tc106_counters},
-            {"unknown_drop", "possible_egress"},
+            {"unknown_drop"},
         )
+        self.assertEqual(len(tc106_counters), 2)
+        self.assertTrue(all(item["min_delta"] == 100 for item in tc106_counters))
         self.assertTrue(
             all(
-                item["min_delta"] == 100
+                item["traffic_item"] == C.TRAFFIC_ITEM_TC106_UNKNOWN_USID
+                and item["ixia_counter_field"] == "tx_frames"
+                and item["ixia_stats_cleared"]
+                and item["min_ixia_value"] == 100
                 for item in tc106_counters
-                if item["direction"] == "unknown_drop"
             )
         )
-        no_egress = [
-            item
-            for item in tc106_counters
-            if item["direction"] == "possible_egress"
-        ]
-        self.assertEqual([item["min_delta"] for item in no_egress], [0, 0])
-        self.assertEqual([item["max_delta"] for item in no_egress], [100, 100])
         unknown_check = next(
             params for name, params in _tasks(tc106) if name == "rbb_srv6_verify"
         )
         self.assertEqual(unknown_check["show_cmd"], "fboss2 show mysid")
         self.assertEqual(len(unknown_check["expect_absent"]), 1)
+
+        tc106_steps = _steps(tc106)
+        counter_assert_index = next(
+            index
+            for index, step in enumerate(tc106_steps)
+            if step.name == StepName.RUN_TASK_STEP
+            and json.loads(step.input_json)["task"]["task_name"]
+            == "rbb_srv6_counter_delta"
+            and json.loads(
+                json.loads(step.input_json)["task"]["params"]["json_params"]
+            )["action"]
+            == "assert"
+        )
+        loss_index = next(
+            index
+            for index, step in enumerate(tc106_steps)
+            if step.name == StepName.VALIDATION_STEP
+            and "completely dropped" in (step.description or "")
+        )
+        self.assertLess(counter_assert_index, loss_index)
 
     def test_negative_checks_require_100_percent_loss(self) -> None:
         for playbook in (self.config.playbooks or [])[-2:]:

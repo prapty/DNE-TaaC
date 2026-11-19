@@ -166,12 +166,15 @@ class RbbSrv6FunctionalCoverageTest(unittest.TestCase):
             )
         )
 
-    def test_tc106_has_unknown_usid_loss_drop_and_no_egress_evidence(self) -> None:
+    def test_tc106_has_unknown_usid_loss_and_correlated_drop_evidence(self) -> None:
         unknown_sid = SRV6_FUNCTIONAL_CASES["phase2:TC-106"]
         self.assertIs(unknown_sid.readiness, Srv6CaseReadiness.RUNNABLE)
         self.assertEqual(unknown_sid.factory, "create_rbb_srv6_mysid_test_config")
         self.assertTrue(any("complete loss" in item for item in unknown_sid.evidence))
-        self.assertTrue(any("egress" in item for item in unknown_sid.evidence))
+        self.assertTrue(
+            any("every transmitted frame" in item for item in unknown_sid.evidence)
+        )
+        self.assertTrue(any("no loop/leak" in item for item in unknown_sid.evidence))
 
     def test_tc24_profile_is_exact_tail_state(self) -> None:
         profile = build_tail_decap_state_profile(_topology())

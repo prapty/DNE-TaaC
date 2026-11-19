@@ -35,7 +35,6 @@ from taac.testconfigs.routing.util.bgp_rbb_scenario_profiles import (
     srv6_decap_counter_spec,
     srv6_ingress_drop_counter_spec,
     srv6_midpoint_counter_spec,
-    srv6_possible_egress_counter_spec,
     srv6_usid_shift_counter_specs,
     verify_route_owner_te_agent_spec,
 )
@@ -392,7 +391,6 @@ def _negative_playbook(
     testplan_id: str,
     traffic_item: str,
     counter: str,
-    check_all_egresses: bool,
     sid: str,
 ) -> Playbook:
     r2 = topology.r2.hostname
@@ -423,12 +421,23 @@ def _negative_playbook(
         )
 
     drop = srv6_ingress_drop_counter_spec("r2", counter, topology)
-    egress = srv6_possible_egress_counter_spec("r2", topology)
+    if not is_tc32:
+        # Account for every injected unknown-uSID frame at the exact ingress
+        # discard object. Together with the 100% IXIA loss assertion this is
+        # stream-specific clean-drop/no-leak evidence; aggregate interface
+        # counters cannot distinguish this flow from unrelated lab traffic.
+        drop.update(
+            {
+                "traffic_item": traffic_item,
+                "ixia_counter_field": "tx_frames",
+                "ixia_stats_cleared": True,
+                "tolerance_percent": 5,
+                "absolute_tolerance": 256,
+                "min_ixia_value": 100,
+            }
+        )
     snapshots = [_counter_step_no_implicit_start(r2, "snapshot", drop)]
     assertions = [_counter_step_no_implicit_start(r2, "assert", drop)]
-    if check_all_egresses:
-        snapshots.append(_counter_step_no_implicit_start(r2, "snapshot", egress))
-        assertions.append(_counter_step_no_implicit_start(r2, "assert", egress))
     return Playbook(
         name=(
             "rbb_p2_tc32_local_sid_drop"
@@ -484,20 +493,22 @@ def _negative_playbook(
             create_steps_stage(
                 steps=[
                     create_stop_traffic_step(),
-                    *snapshots,
                     create_clear_traffic_stats_step(start_traffic=False),
+                    *snapshots,
                     _start_one(traffic_item),
                     create_longevity_step(
                         duration=_WARMUP_SECONDS,
                         description=f"{testplan_id} negative traffic window",
                         start_traffic=False,
                     ),
+                    # Capture the live IXIA transmit count before the loss
+                    # health check stops traffic and clears its statistics.
+                    *assertions,
                     _loss(
                         traffic_item,
                         expected=True,
                         description=f"{testplan_id} packets are completely dropped",
                     ),
-                    *assertions,
                     create_stop_traffic_step(),
                 ],
                 description=f"{testplan_id} IXIA loss and exact ASIC counter evidence",
@@ -531,7 +542,6 @@ def create_rbb_srv6_tc32_playbook(*, topology: RbbTopology) -> Playbook:
         testplan_id="phase2:TC-32",
         traffic_item=C.TRAFFIC_ITEM_TC32_MYSID_DROP,
         counter="mysid",
-        check_all_egresses=False,
         sid=SRV6_3_USIDS_PROFILE.usid_mid,
     )
 
@@ -544,7 +554,6 @@ def create_rbb_srv6_tc106_playbook(
         testplan_id="phase2:TC-106",
         traffic_item=C.TRAFFIC_ITEM_TC106_UNKNOWN_USID,
         counter="unknown",
-        check_all_egresses=True,
         sid=unknown_usid,
     )
 

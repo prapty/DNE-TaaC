@@ -334,39 +334,6 @@ def srv6_ingress_drop_counter_spec(
     }
 
 
-def srv6_possible_egress_counter_spec(
-    node: str, topology: RbbTopology | None = None
-) -> dict[str, t.Any]:
-    """Sum packet counters on every R2 core/IXIA egress for no-leak proof."""
-    top = _topology(topology).node(node)
-    interfaces = [member for pc in top.core_pcs for member in pc.members]
-    if top.primary_ixia_interface:
-        interfaces.append(top.primary_ixia_interface)
-    if not interfaces:
-        raise ValueError("TC-106 requires at least one possible egress")
-    # Keep the device-side expression POSIX/RE2-friendly; capture groups are
-    # harmless here because only the Python extraction regex consumes values.
-    interface_re = "(" + "|".join(re.escape(item) for item in interfaces) + ")"
-    return {
-        "gate": "phase2:TC-106",
-        "direction": "possible_egress",
-        "counter_cmd": (
-            "fboss2 show fb303-counters --regex "
-            + shlex.quote(
-                rf"^{interface_re}\.out_(unicast|multicast|broadcast)_pkts\.sum$"
-            )
-        ),
-        "counter_regex": r"out_(?:unicast|multicast|broadcast)_pkts\.sum\D*(\d+)",
-        "min_delta": 0,
-        # Core ports carry routing keepalives during the five-second window.
-        # A small explicit bound rejects leakage of the 1000-fps test stream
-        # without confusing unrelated control packets with leaked SRv6 data.
-        "max_delta": int(
-            os.environ.get("TAAC_RBB_TC106_MAX_EGRESS_DELTA", "100")
-        ),
-    }
-
-
 def _route_details_for(prefix: str) -> str:
     """``fboss2 show route details`` sliced to one prefix's block.
 
