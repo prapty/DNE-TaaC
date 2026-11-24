@@ -130,6 +130,9 @@ class RbbSrv6CounterDeltaTask(BaseTask):
             ixia_stats_cleared: declare that IXIA statistics were cleared before
                 the snapshot, so the IXIA baseline is exactly zero.
             tolerance_percent/absolute_tolerance: allowed DUT/IXIA difference.
+            allow_additional_dut_counts: when true, treat the selected DUT
+                counter as aggregate telemetry: it must account for at least
+                the IXIA delta, but unrelated additional increments are valid.
             min_ixia_value: minimum IXIA delta required for correlation.
             gate: human-readable gate label (optional).
         """
@@ -306,6 +309,9 @@ class RbbSrv6CounterDeltaTask(BaseTask):
                 )
             tolerance_percent = float(params.get("tolerance_percent", 5.0))
             absolute_tolerance = int(params.get("absolute_tolerance", 256))
+            allow_additional_dut_counts = params.get(
+                "allow_additional_dut_counts", False
+            )
             if (
                 not math.isfinite(tolerance_percent)
                 or not 0 <= tolerance_percent <= 100
@@ -315,6 +321,8 @@ class RbbSrv6CounterDeltaTask(BaseTask):
                     "tolerance_percent must be in [0, 100] and "
                     "absolute_tolerance must be non-negative"
                 )
+            if not isinstance(allow_additional_dut_counts, bool):
+                raise ValueError("allow_additional_dut_counts must be a boolean")
             allowed = max(
                 absolute_tolerance,
                 math.ceil(ixia_delta * tolerance_percent / 100.0),
@@ -323,9 +331,15 @@ class RbbSrv6CounterDeltaTask(BaseTask):
             self.logger.info(
                 f"{hostname} -- [{gate}] {direction} DUT delta={delta}; "
                 f"IXIA {traffic_item}:{ixia_counter_field}={ixia_delta}; "
-                f"difference={difference}, allowed={allowed}"
+                f"difference={difference}, allowed={allowed}, "
+                f"aggregate={allow_additional_dut_counts}"
             )
-            if difference > allowed:
+            insufficient = ixia_delta - delta > allowed
+            if (
+                insufficient
+                if allow_additional_dut_counts
+                else difference > allowed
+            ):
                 raise TestCaseFailure(
                     f"[{gate}] {direction} counter does not account for the "
                     f"injected traffic on {hostname}: DUT delta={delta}, IXIA "

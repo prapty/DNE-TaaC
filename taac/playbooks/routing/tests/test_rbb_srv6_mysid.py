@@ -274,6 +274,7 @@ class RbbSrv6MySidTest(unittest.TestCase):
                 item["traffic_item"] == C.TRAFFIC_ITEM_TC106_UNKNOWN_USID
                 and item["ixia_counter_field"] == "tx_frames"
                 and item["ixia_stats_cleared"]
+                and item["allow_additional_dut_counts"]
                 and item["min_ixia_value"] == 100
                 for item in tc106_counters
             )
@@ -302,7 +303,30 @@ class RbbSrv6MySidTest(unittest.TestCase):
             if step.name == StepName.VALIDATION_STEP
             and "completely dropped" in (step.description or "")
         )
-        self.assertLess(counter_assert_index, loss_index)
+        self.assertLess(loss_index, counter_assert_index)
+
+        tc106_loss = tc106_steps[loss_index]
+        tc106_check = json.loads(tc106_loss.input_json)[
+            "point_in_time_checks"
+        ][0]
+        tc106_check_params = json.loads(
+            tc106_check["check_params"]["json_params"]
+        )
+        self.assertTrue(tc106_check_params["skip_clear_stats_at_end"])
+
+        tc32_loss = next(
+            step
+            for step in _steps(tc32)
+            if step.name == StepName.VALIDATION_STEP
+            and "completely dropped" in (step.description or "")
+        )
+        tc32_check = json.loads(tc32_loss.input_json)[
+            "point_in_time_checks"
+        ][0]
+        tc32_check_params = json.loads(
+            tc32_check["check_params"]["json_params"]
+        )
+        self.assertNotIn("skip_clear_stats_at_end", tc32_check_params)
 
     def test_negative_checks_require_100_percent_loss(self) -> None:
         for playbook in (self.config.playbooks or [])[-2:]:

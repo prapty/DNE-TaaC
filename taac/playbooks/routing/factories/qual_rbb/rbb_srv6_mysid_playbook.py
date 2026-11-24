@@ -55,7 +55,13 @@ def _start_one(name: str) -> Step:
     )
 
 
-def _loss(name: str, *, expected: bool, description: str) -> Step:
+def _loss(
+    name: str,
+    *,
+    expected: bool,
+    description: str,
+    preserve_stats: bool = False,
+) -> Step:
     thresholds = [
         hc_types.PacketLossThreshold(
             names=[name],
@@ -97,6 +103,7 @@ def _loss(name: str, *, expected: bool, description: str) -> Step:
                     if item != name
                 ],
                 sleep_time=2,
+                skip_clear_stats_at_end=preserve_stats,
             )
         ],
         description=description,
@@ -433,6 +440,9 @@ def _negative_playbook(
                 "ixia_stats_cleared": True,
                 "tolerance_percent": 5,
                 "absolute_tolerance": 256,
+                # in_dst_null_discards is an exact ASIC counter object but an
+                # aggregate one: unrelated ingress drops may increase it too.
+                "allow_additional_dut_counts": True,
                 "min_ixia_value": 100,
             }
         )
@@ -501,17 +511,18 @@ def _negative_playbook(
                         description=f"{testplan_id} negative traffic window",
                         start_traffic=False,
                     ),
-                    # Capture the live IXIA transmit count before the loss
-                    # health check stops traffic and clears its statistics.
-                    *assertions,
                     _loss(
                         traffic_item,
                         expected=True,
                         description=f"{testplan_id} packets are completely dropped",
+                        # TC-106's following assertion correlates the settled
+                        # IXIA transmit count with the ASIC discard delta.
+                        preserve_stats=not is_tc32,
                     ),
+                    *assertions,
                     create_stop_traffic_step(),
                 ],
-                description=f"{testplan_id} IXIA loss and exact ASIC counter evidence",
+                description=f"{testplan_id} IXIA loss and ASIC counter evidence",
             ),
             *(
                 [

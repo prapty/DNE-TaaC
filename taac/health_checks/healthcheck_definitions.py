@@ -644,6 +644,7 @@ def create_ixia_packet_loss_check(
     json_params: t.Optional[t.Dict[str, t.Any]] = None,
     sleep_time: int = 10,
     skip_traffic_items: t.Optional[t.List[str]] = None,
+    skip_clear_stats_at_end: bool = False,
     check_id: t.Optional[str] = None,
 ) -> PointInTimeHealthCheck:
     """IXIA_PACKET_LOSS_CHECK — generic thrift-input variant.
@@ -659,6 +660,8 @@ def create_ixia_packet_loss_check(
     (e.g. `{"expect_loss": True}`).
     `sleep_time` is the seconds the check waits between stopping traffic and
     sampling stats (lets in-flight frames drain before measuring); default 10.
+    `skip_clear_stats_at_end` preserves the settled IXIA counters for a
+    subsequent validation step that must correlate them with DUT telemetry.
     `check_id` provides a stable identifier when the same check type is used
     more than once in a playbook.
     """
@@ -685,11 +688,24 @@ def create_ixia_packet_loss_check(
             )
         ),
         priority=priority,
-        check_params=(
-            Params(json_params=json.dumps({"skip_traffic_items": skip_traffic_items}))
-            if skip_traffic_items is not None
-            else None
-        ),
+        check_params=Params(
+            json_params=json.dumps(
+                {
+                    **(
+                        {"skip_traffic_items": skip_traffic_items}
+                        if skip_traffic_items is not None
+                        else {}
+                    ),
+                    **(
+                        {"skip_clear_stats_at_end": True}
+                        if skip_clear_stats_at_end
+                        else {}
+                    ),
+                }
+            )
+        )
+        if skip_traffic_items is not None or skip_clear_stats_at_end
+        else None,
     )
 
 

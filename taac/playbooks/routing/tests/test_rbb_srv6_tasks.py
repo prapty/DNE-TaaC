@@ -619,6 +619,39 @@ class RbbSrv6CounterDeltaTaskTest(unittest.IsolatedAsyncioTestCase):
                 {"hostname": "rbb-r1", "action": "assert", **spec}
             )
 
+    async def test_aggregate_drop_counter_allows_additional_dut_counts(self) -> None:
+        shared: dict = {}
+        ixia = MagicMock()
+        ixia.get_latest_stats.return_value = [
+            {"identifier": "TC106", "tx_frames": 1000}
+        ]
+        spec = {
+            "counter_cmd": "show drop counter",
+            "counter_regex": r"drop\D*(\d+)",
+            "direction": "unknown_drop",
+            "traffic_item": "TC106",
+            "ixia_counter_field": "tx_frames",
+            "ixia_stats_cleared": True,
+            "min_delta": 100,
+            "tolerance_percent": 0,
+            "absolute_tolerance": 0,
+            "allow_additional_dut_counts": True,
+        }
+        with patch(
+            _COUNTER_PATH, new_callable=AsyncMock, return_value=self._driver("drop 50")
+        ):
+            await self._task(shared, ixia).run(
+                {"hostname": "rbb-r1", "action": "snapshot", **spec}
+            )
+        with patch(
+            _COUNTER_PATH,
+            new_callable=AsyncMock,
+            return_value=self._driver("drop 1250"),
+        ):
+            await self._task(shared, ixia).run(
+                {"hostname": "rbb-r1", "action": "assert", **spec}
+            )
+
 
 class BgpEdgeConfigHelperTest(unittest.TestCase):
     """Pure bgp.json mutation helpers (no device)."""
