@@ -823,7 +823,7 @@ class TestRbbPreflight(TestCase):
                 current.append(argument)
         if current:
             calls.append(current)
-        self.assertEqual(len(calls), 10)
+        self.assertEqual(len(calls), 11)
         expected_configs = (
             "/workspace/examples/rbb_srv6_3_usids_config.py",
             "/workspace/examples/rbb_state_audit_config.py",
@@ -831,6 +831,7 @@ class TestRbbPreflight(TestCase):
             "/workspace/examples/rbb_traffic_foundation_config.py",
             "/workspace/examples/rbb_core_ecmp_config.py",
             "/workspace/examples/rbb_dual_stack_traffic_config.py",
+            "/workspace/examples/rbb_bgp_policy_config.py",
             "/workspace/examples/rbb_srv6_tail_decap_config.py",
             "/workspace/examples/rbb_srv6_mysid_config.py",
             "/workspace/examples/rbb_srv6_wire_config.py",
@@ -858,10 +859,10 @@ class TestRbbPreflight(TestCase):
         )
 
         self.assertEqual(result.returncode, 7)
-        self.assertEqual(forwarded.count("__TAAC_DOCKER_CALL__"), 10)
+        self.assertEqual(forwarded.count("__TAAC_DOCKER_CALL__"), 11)
         self.assertIn("FAIL  named-nhg-lifecycle (exit 7)", result.stdout)
         self.assertIn("PASS  resilience", result.stdout)
-        self.assertIn("Passed: 9", result.stdout)
+        self.assertIn("Passed: 10", result.stdout)
         self.assertIn("Failed: 1", result.stdout)
 
     def test_wrapper_all_stops_after_interrupted_child(self) -> None:

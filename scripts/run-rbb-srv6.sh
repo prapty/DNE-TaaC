@@ -39,7 +39,7 @@ Usage: ./scripts/run-rbb-srv6.sh [OPTIONS] [-- RUNNER_ARGS...]
   --image IMAGE       Use IMAGE instead of the Docker helper's default tag.
   --suite NAME        Select all, base (default), state-audit,
                       named-nhg-lifecycle, traffic-foundation, core-ecmp,
-                      dual-stack-traffic, tail-decap, mysid-validation,
+                      dual-stack-traffic, bgp-policy-lifecycle, tail-decap, mysid-validation,
                       srv6-wire, or resilience.
   --setup-duts        Temporarily bootstrap core ports, OpenR, iBGP, and SRv6.
   --with-traffic      Run the complete SRv6 qualification with live IXIA traffic.
@@ -179,6 +179,11 @@ case "$SUITE" in
         PLAYBOOK=""
         SUITE_REQUIRES_TRAFFIC=1
         ;;
+    bgp-policy-lifecycle)
+        TEST_CONFIG="/workspace/examples/rbb_bgp_policy_config.py"
+        PLAYBOOK=""
+        SUITE_REQUIRES_TRAFFIC=1
+        ;;
     tail-decap)
         TEST_CONFIG="/workspace/examples/rbb_srv6_tail_decap_config.py"
         PLAYBOOK=""
@@ -202,7 +207,7 @@ case "$SUITE" in
     *)
         echo "Error: unknown suite '$SUITE'" >&2
         echo "Choose all, base, state-audit, named-nhg-lifecycle," >&2
-        echo "traffic-foundation, core-ecmp, dual-stack-traffic," >&2
+        echo "traffic-foundation, core-ecmp, dual-stack-traffic, bgp-policy-lifecycle," >&2
         echo "tail-decap, mysid-validation, srv6-wire, or resilience." >&2
         exit 2
         ;;
@@ -340,6 +345,7 @@ if [[ "$SUITE" == "all" ]]; then
         traffic-foundation
         core-ecmp
         dual-stack-traffic
+        bgp-policy-lifecycle
         tail-decap
         mysid-validation
         srv6-wire

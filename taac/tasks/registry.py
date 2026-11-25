@@ -187,6 +187,7 @@ from taac.tasks.verify_best_path_changes_task import (
 from taac.tasks.rbb_best_effort_cleanup_task import (
     RbbBestEffortCleanupTask,
 )
+from taac.tasks.rbb_bgp_policy_lifecycle_task import RbbBgpPolicyLifecycleTask
 from taac.tasks.rbb_dut_bootstrap_task import (
     RbbDutBootstrapTask,
 )
@@ -284,6 +285,7 @@ TASK_REGISTRY: t.List[t.Type[BaseTask]] = [
     SetPortChannelMinLinkPatcherTask,
     SetupBaseConfigsTask,
     RbbBestEffortCleanupTask,
+    RbbBgpPolicyLifecycleTask,
     RbbDutBootstrapTask,
     RbbEdgeEbgpTask,
     RbbIxiaBgpLearnedRoutesTask,

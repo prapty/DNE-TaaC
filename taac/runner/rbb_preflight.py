@@ -220,6 +220,7 @@ _RBB_SUITES = frozenset(
         "traffic-foundation",
         "core-ecmp",
         "dual-stack-traffic",
+        "bgp-policy-lifecycle",
         "tail-decap",
         "mysid-validation",
         "srv6-wire",
@@ -586,6 +587,10 @@ def _advertised_ipv6_range(
 
 
 def _validate_traffic_contract(suite: str) -> None:
+    if suite == "bgp-policy-lifecycle":
+        # This suite owns fixed, non-overlapping documentation prefixes rather
+        # than the generic head/tail route pools validated below.
+        return
     if suite == "named-nhg-lifecycle":
         try:
             prefix = ipaddress.ip_network(
@@ -786,6 +791,13 @@ def run_preflight(
             )
 
             validate_core_ecmp_topology(topology)
+        elif suite == "bgp-policy-lifecycle":
+            from taac.testconfigs.routing.util.bgp_rbb_policy_profiles import (
+                BGP_POLICY_PROFILES,
+            )
+
+            if len(BGP_POLICY_PROFILES) != 4:
+                raise ValueError("invalid BGP policy lifecycle profile catalog")
         if setup_duts or setup_dut_edges:
             from taac.testconfigs.routing.util import bgp_rbb_constants as C
             from taac.testconfigs.routing.util.bgp_rbb_bootstrap_config import (

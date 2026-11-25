@@ -12,6 +12,7 @@ from taac.ixia.otg_traffic_gen import OtgTrafficGen
 from taac.tasks.rbb_ixia_bgp_learned_routes_task import (
     RbbIxiaBgpLearnedRoutesTask,
     _table_prefixes,
+    _table_routes,
 )
 from taac.tasks.rbb_traffic_counter_correlation_task import (
     RbbTrafficCounterCorrelationTask,
@@ -788,6 +789,17 @@ class RbbTrafficCounterCorrelationTaskTest(unittest.IsolatedAsyncioTestCase):
 
 
 class RbbIxiaBgpLearnedRoutesTaskTest(unittest.IsolatedAsyncioTestCase):
+    def test_table_parser_extracts_standard_communities(self) -> None:
+        table = SimpleNamespace(
+            Columns=["IPv6 Prefix", "Communities"],
+            Values=[["2001:db8:67::/64", "65000:67 65000:68"]],
+        )
+
+        self.assertEqual(
+            _table_routes(table),
+            {"2001:db8:67::/64": {"65000:67", "65000:68"}},
+        )
+
     def test_table_parser_uses_network_and_prefix_length_columns(self) -> None:
         table = SimpleNamespace(
             Columns=["Network Address", "Prefix Length", "Next Hop"],
@@ -849,6 +861,36 @@ class RbbIxiaBgpLearnedRoutesTaskTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             events, ["filter", "apply", "learned", "filter", "apply"]
         )
+
+    async def test_forbidden_community_absence_requires_attribute_view(self) -> None:
+        table = SimpleNamespace(
+            Columns=["IPv6 Prefix"], Values=[["2001:db8:67::/64"]]
+        )
+        learned = SimpleNamespace(
+            State="ready",
+            Table=SimpleNamespace(find=MagicMock(return_value=[table])),
+        )
+        peer = SimpleNamespace(
+            FilterIpV6Unicast=SimpleNamespace(Values=[True], Single=MagicMock()),
+            GetIPv6LearnedInfo=MagicMock(),
+            LearnedInfo=SimpleNamespace(find=MagicMock(return_value=learned)),
+        )
+        ixia = MagicMock()
+        ixia.find_bgp_ipv6_peer.return_value = peer
+        task = RbbIxiaBgpLearnedRoutesTask(ixia=ixia, logger=MagicMock())
+
+        with self.assertRaisesRegex(TestCaseFailure, "community_view_available=False"):
+            await task.run(
+                {
+                    "port_identifier": "r2.example:eth1/5",
+                    "expected_prefixes": ["2001:db8:67::/64"],
+                    "forbidden_communities": {
+                        "2001:db8:67::/64": ["65000:67"]
+                    },
+                    "timeout_seconds": 0.01,
+                    "poll_interval_seconds": 0.001,
+                }
+            )
 
     async def test_missing_received_prefix_fails_after_timeout(self) -> None:
         table = SimpleNamespace(

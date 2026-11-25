@@ -20,8 +20,8 @@ def _column_token(value: t.Any) -> str:
     return re.sub(r"[^a-z0-9]", "", str(value).casefold())
 
 
-def _table_prefixes(table: t.Any) -> set[str]:
-    """Extract exact prefixes from a public RESTPy LearnedInfo table."""
+def _table_routes(table: t.Any) -> dict[str, set[str]]:
+    """Extract exact prefixes and standard communities from a RESTPy table."""
     columns = list(getattr(table, "Columns", None) or ())
     rows = list(getattr(table, "Values", None) or ())
     tokens = [_column_token(column) for column in columns]
@@ -42,7 +42,10 @@ def _table_prefixes(table: t.Any) -> set[str]:
         ),
         None,
     )
-    prefixes: set[str] = set()
+    community_indexes = [
+        index for index, token in enumerate(tokens) if "communit" in token
+    ]
+    routes: dict[str, set[str]] = {}
     for row in rows:
         values = list(row) if isinstance(row, (list, tuple)) else [row]
         candidates: list[str] = []
@@ -65,8 +68,26 @@ def _table_prefixes(table: t.Any) -> set[str]:
             except ValueError:
                 continue
             if network.version == 6:
-                prefixes.add(str(network))
-    return prefixes
+                prefix = str(network)
+                communities = routes.setdefault(prefix, set())
+                for index in community_indexes:
+                    if index < len(values):
+                        communities.update(
+                            re.findall(r"(?<!\d)\d+:\d+(?!\d)", str(values[index]))
+                        )
+    return routes
+
+
+def _table_has_community_column(table: t.Any) -> bool:
+    return any(
+        "communit" in _column_token(column)
+        for column in (getattr(table, "Columns", None) or ())
+    )
+
+
+def _table_prefixes(table: t.Any) -> set[str]:
+    """Backward-compatible exact-prefix extractor."""
+    return set(_table_routes(table))
 
 
 def _single_boolean_value(multivalue: t.Any) -> bool:
@@ -114,6 +135,9 @@ class RbbIxiaBgpLearnedRoutesTask(BaseTask):
             "gate",
             "port_identifier",
             "expected_prefixes",
+            "forbidden_prefixes",
+            "expected_communities",
+            "forbidden_communities",
             "timeout_seconds",
             "poll_interval_seconds",
         }
@@ -140,6 +164,20 @@ class RbbIxiaBgpLearnedRoutesTask(BaseTask):
             raise ValueError(f"invalid expected IPv6 prefix: {error}") from error
         if any(ipaddress.ip_network(prefix).version != 6 for prefix in expected):
             raise ValueError("IXIA BGP learned-route expectations must be IPv6")
+        forbidden = {
+            str(ipaddress.ip_network(str(prefix), strict=True))
+            for prefix in params.get("forbidden_prefixes", [])
+        }
+        expected_communities = params.get("expected_communities", {})
+        forbidden_communities = params.get("forbidden_communities", {})
+        for label, mapping in (
+            ("expected_communities", expected_communities),
+            ("forbidden_communities", forbidden_communities),
+        ):
+            if not isinstance(mapping, dict) or any(
+                not isinstance(value, list) for value in mapping.values()
+            ):
+                raise ValueError(f"{label} must map prefixes to community lists")
         timeout = params.get("timeout_seconds", 60)
         interval = params.get("poll_interval_seconds", 2)
         for label, value in (
@@ -217,7 +255,7 @@ class RbbIxiaBgpLearnedRoutesTask(BaseTask):
                         ) from error
 
                 deadline = time.monotonic() + timeout
-                observed: set[str] = set()
+                observed: dict[str, set[str]] = {}
                 state: t.Any = None
                 while True:
                     # Refresh on every poll. GetIPv6LearnedInfo triggers an
@@ -246,11 +284,37 @@ class RbbIxiaBgpLearnedRoutesTask(BaseTask):
                             f"routes for {port_identifier!r}: {error}"
                         ) from error
                     state = getattr(learned, "State", None)
-                    observed = set()
+                    observed = {}
+                    community_view_available = False
                     for table in tables:
-                        observed.update(_table_prefixes(table))
-                    missing = expected - observed
-                    if not missing:
+                        community_view_available = (
+                            community_view_available
+                            or _table_has_community_column(table)
+                        )
+                        for prefix, communities in _table_routes(table).items():
+                            observed.setdefault(prefix, set()).update(communities)
+                    missing = expected - set(observed)
+                    leaked = forbidden & set(observed)
+                    missing_communities = {
+                        prefix: sorted(set(communities) - observed.get(prefix, set()))
+                        for prefix, communities in expected_communities.items()
+                        if set(communities) - observed.get(prefix, set())
+                    }
+                    leaked_communities = {
+                        prefix: sorted(set(communities) & observed.get(prefix, set()))
+                        for prefix, communities in forbidden_communities.items()
+                        if set(communities) & observed.get(prefix, set())
+                    }
+                    attributes_unavailable = bool(
+                        expected_communities or forbidden_communities
+                    ) and not community_view_available
+                    if not (
+                        missing
+                        or leaked
+                        or missing_communities
+                        or leaked_communities
+                        or attributes_unavailable
+                    ):
                         self.logger.info(
                             f"[{gate}] IXIA peer {port_identifier!r} learned all "
                             f"expected prefixes: {sorted(expected)}"
@@ -260,7 +324,10 @@ class RbbIxiaBgpLearnedRoutesTask(BaseTask):
                         raise TestCaseFailure(
                             f"[{gate}] IXIA peer {port_identifier!r} did not learn "
                             f"expected prefixes before timeout; "
-                            f"missing={sorted(missing)}, "
+                            f"missing={sorted(missing)}, leaked={sorted(leaked)}, "
+                            f"missing_communities={missing_communities}, "
+                            f"leaked_communities={leaked_communities}, "
+                            f"community_view_available={community_view_available}, "
                             f"observed={sorted(observed)}, "
                             f"learned_info_state={state!r}"
                         )
@@ -301,4 +368,4 @@ class RbbIxiaBgpLearnedRoutesTask(BaseTask):
                     )
 
 
-__all__ = ["RbbIxiaBgpLearnedRoutesTask", "_table_prefixes"]
+__all__ = ["RbbIxiaBgpLearnedRoutesTask", "_table_prefixes", "_table_routes"]
