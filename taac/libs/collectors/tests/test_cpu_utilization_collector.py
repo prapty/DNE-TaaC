@@ -38,6 +38,35 @@ def _make_driver(cpu_ns_by_service: t.Dict[str, t.Any]) -> MagicMock:
 
 
 class TestCpuUtilizationCollector(unittest.IsolatedAsyncioTestCase):
+    async def test_cgroup_fallback_when_systemd_accounting_is_disabled(self) -> None:
+        driver = MagicMock()
+
+        async def _run(cmd: str) -> str:
+            if cmd.startswith("systemctl show "):
+                return (
+                    "Id=agent.service\nLoadState=loaded\nActiveState=active\n"
+                    "CPUUsageNSec=[not set]\n"
+                    "ControlGroup=/system.slice/agent.service"
+                )
+            if cmd.startswith("awk -v key="):
+                return "agent=1234000\n"
+            if cmd == "sed -n '1p' /proc/stat":
+                return "cpu  10 0 10 80 0 0 0 0"
+            raise AssertionError(cmd)
+
+        driver.async_run_cmd_on_shell = AsyncMock(side_effect=_run)
+        driver.async_get_systemctl_service_name = AsyncMock(
+            side_effect=lambda service: service
+        )
+        collector = CpuUtilizationCollector(
+            driver=driver, services=["agent"], host="dut1", tmp_path="/dev/null"
+        )
+
+        raw, notes = await collector._sample_all()
+
+        self.assertEqual(raw["agent"], 1_234_000)
+        self.assertEqual(notes, [])
+
     async def test_system_cpu_uses_proc_stat_busy_fraction(self) -> None:
         driver = _make_driver({"agent": 1_000_000_000})
         service_run = driver.async_run_cmd_on_shell.side_effect

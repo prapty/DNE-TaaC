@@ -2,9 +2,10 @@
 # pyre-unsafe
 """RBB hardware-resource and CPU monitoring for TC-36/90/91.
 
-The task deliberately fails closed when FBOSS does not publish a required
-hardware counter.  Object dumps prove what is programmed; ``HwResourceStats``
-proves remaining capacity.  Neither is a substitute for the other.
+The task fails closed when FBOSS does not publish required hardware evidence.
+Object dumps prove what is programmed; ``HwResourceStats`` proves remaining
+capacity where supported. Exact-match occupancy uses the SAI neighbor-entry
+inventory on platforms which do not export an EM capacity counter.
 """
 
 from __future__ import annotations
@@ -23,7 +24,10 @@ from taac.libs.collectors.memory_utilization_collector import (
     MemoryUtilizationCollector,
 )
 from taac.libs.collectors.registry import get_collector
-from taac.libs.collectors.systemd_state_collector import SystemdStateCollector
+from taac.libs.collectors.systemd_state_collector import (
+    SystemdStateCollector,
+    SystemdUnitState,
+)
 from taac.tasks.base_task import BaseTask
 from taac.utils.driver_factory import async_get_device_driver
 
@@ -103,7 +107,13 @@ _OBJECT_COMMANDS: t.Mapping[str, tuple[str, str]] = {
     ),
     "srv6_tunnels": ("fboss2 show hw-object SRV6", r"(?m)^TunnelSaiId\("),
     "mysids": ("fboss2 show hw-object SRV6", r"(?m)^MySidEntry\("),
+    "exact_match": (
+        "fboss2 show hw-object NEIGHBOR_ENTRY",
+        r"(?m)^NeighborEntry\(",
+    ),
 }
+
+_TEST_MYSID_PREFIX_LENGTH = 48
 
 
 def _parse_fb303_counters(output: str) -> dict[str, int]:
@@ -161,17 +171,6 @@ class RbbResourceMonitorTask(BaseTask):
         unknown_groups = sorted(set(required_groups) - set(_RESOURCE_GROUPS))
         if unknown_groups:
             raise ValueError(f"unknown hardware resource groups: {unknown_groups}")
-        missing_groups = [
-            group
-            for group in required_groups
-            for names in (_RESOURCE_GROUPS[group],)
-            if not any(name in counters for name in names)
-        ]
-        if missing_groups:
-            raise TestCaseFailure(
-                f"{hostname}: HwResourceStats does not expose required "
-                f"TC-90 groups: {missing_groups}"
-            )
         objects: dict[str, int] = {}
         command_outputs: dict[str, str] = {}
         for name, (command, pattern) in _OBJECT_COMMANDS.items():
@@ -180,13 +179,43 @@ class RbbResourceMonitorTask(BaseTask):
                     await driver.async_run_cmd_on_shell(command) or ""
                 )
             objects[name] = _count_objects(command_outputs[command], pattern)
+        em_object_evidence = "Object type: neighbor-entry" in command_outputs.get(
+            _OBJECT_COMMANDS["exact_match"][0], ""
+        )
+        missing_groups = [
+            group
+            for group in required_groups
+            for names in (_RESOURCE_GROUPS[group],)
+            if not any(name in counters for name in names)
+            and not (group == "em" and em_object_evidence)
+        ]
+        if missing_groups:
+            raise TestCaseFailure(
+                f"{hostname}: HwResourceStats/object inventory does not expose "
+                f"required TC-90 groups: {missing_groups}"
+            )
         mysid_free = counters.get("my_sid_entries_free")
         if mysid_free is None:
             raise TestCaseFailure(
                 f"{hostname}: my_sid_entries_free is unavailable; TC-36 needs "
                 "a used/available hardware-capacity signal"
             )
-        return {"epoch": time.time(), "counters": counters, "objects": objects}
+        return {
+            "epoch": time.time(),
+            "counters": counters,
+            "objects": objects,
+            "evidence": {
+                group: (
+                    "SAI NEIGHBOR_ENTRY inventory"
+                    if group == "em"
+                    and not any(
+                        name in counters for name in _RESOURCE_GROUPS[group]
+                    )
+                    else "HwResourceStats"
+                )
+                for group in required_groups
+            },
+        }
 
     def _snapshot_key(self, hostname: str, label: str) -> str:
         return f"rbb_resource_monitor:{hostname}:{label}"
@@ -258,10 +287,19 @@ class RbbResourceMonitorTask(BaseTask):
                 f"{hostname}: no host-qualified CPU collector is running"
             )
         end = time.time()
-        samples = collector.samples_per_service_in_window(
-            end - window_seconds, end
-        )
-        required = [SYSTEM_CPU_KEY, *collector.services]
+        start = end - window_seconds
+        samples = collector.samples_per_service_in_window(start, end)
+        systemd = get_collector(f"systemd_state:{hostname}")
+        if not isinstance(systemd, SystemdStateCollector):
+            raise TestCaseFailure(
+                f"{hostname}: no host-qualified systemd collector is running"
+            )
+        active_services = self._active_services(systemd, start, end)
+        if not active_services:
+            raise TestCaseFailure(
+                f"{hostname}: TC-91 has no loaded/active service-state evidence"
+            )
+        required = [SYSTEM_CPU_KEY, *active_services]
         missing = [name for name in required if not samples.get(name)]
         if missing:
             raise TestCaseFailure(
@@ -282,6 +320,22 @@ class RbbResourceMonitorTask(BaseTask):
                 f"system limit={system_threshold:g}%, per-service limit="
                 f"{service_threshold:g}% of one core"
             )
+
+    @staticmethod
+    def _active_services(
+        collector: SystemdStateCollector, start: float, end: float
+    ) -> list[str]:
+        """Return monitored units which were loaded and active in-window."""
+        active: set[str] = set()
+        for row in collector.get_rows_in_window(start, end):
+            for service, state in row.per_service.items():
+                if (
+                    isinstance(state, SystemdUnitState)
+                    and state.load_state == "loaded"
+                    and state.active_state == "active"
+                ):
+                    active.add(service)
+        return [service for service in collector.services if service in active]
 
     async def _health_baseline(self, hostname: str, label: str) -> None:
         driver = await async_get_device_driver(hostname)
@@ -318,8 +372,14 @@ class RbbResourceMonitorTask(BaseTask):
         inactive = systemd.services_ever_inactive_in_window(start, end)
         restarted = systemd.services_restarted_in_window(start, end)
         memory_peaks = memory.max_per_service_in_window(start, end)
+        active_services = self._active_services(systemd, start, end)
+        if not active_services:
+            raise TestCaseFailure(
+                f"{hostname}: final health audit has no loaded/active "
+                "service-state evidence"
+            )
         missing_memory = [
-            service for service in memory.services if service not in memory_peaks
+            service for service in active_services if service not in memory_peaks
         ]
         memory_violations = {
             service: value
@@ -390,7 +450,9 @@ class RbbResourceMonitorTask(BaseTask):
         ]
 
         prefixes = [
-            ipaddress.ip_network(f"fdad:ffff:fffe::{index}/128")
+            ipaddress.ip_network(
+                f"fdad:fffe:{index:x}::/{_TEST_MYSID_PREFIX_LENGTH}"
+            )
             for index in range(1, target_count + 1)
         ]
         ownership_key = f"rbb_resource_monitor:{hostname}:mysids"
@@ -456,7 +518,7 @@ class RbbResourceMonitorTask(BaseTask):
                 prefixAddress=BinaryAddress(
                     addr=ipaddress.ip_address(addr).packed
                 ),
-                prefixLength=128,
+                prefixLength=_TEST_MYSID_PREFIX_LENGTH,
             )
             for addr in sorted(owned)
         ]

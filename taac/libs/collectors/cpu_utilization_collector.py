@@ -32,6 +32,8 @@ Usage (registered by a setup task, consumed by a postcheck):
 
 import logging
 import os
+import re
+import shlex
 import time
 import typing as t
 from dataclasses import dataclass, field
@@ -125,7 +127,53 @@ class CpuUtilizationCollector(ServicePollingCollector):
         return raw, notes
 
     def _systemd_properties(self) -> t.List[str]:
-        return ["LoadState", "ActiveState", "CPUUsageNSec"]
+        return ["LoadState", "ActiveState", "CPUUsageNSec", "ControlGroup"]
+
+    async def _fill_missing_values(
+        self,
+        raw_per_service: t.Dict[str, t.Any],
+        unit_data_by_service: t.Dict[str, t.Dict[str, str]],
+        notes: t.List[str],
+    ) -> None:
+        """Use cgroup-v2 CPU time when systemd accounting is disabled."""
+        commands: t.List[str] = []
+        candidates: t.Set[str] = set()
+        for service, unit_data in unit_data_by_service.items():
+            if raw_per_service.get(service) is not None:
+                continue
+            if unit_data.get("LoadState") != "loaded" or unit_data.get(
+                "ActiveState"
+            ) != "active":
+                continue
+            control_group = unit_data.get("ControlGroup", "")
+            if not re.fullmatch(r"/[A-Za-z0-9_.@:/-]+", control_group):
+                continue
+            path = "/sys/fs/cgroup/unified" + control_group + "/cpu.stat"
+            commands.append(
+                "awk -v key="
+                + shlex.quote(service)
+                + " '$1 == \"usage_usec\" {printf \"%s=%.0f\\n\", "
+                "key, $2 * 1000}' "
+                + shlex.quote(path)
+                + " 2>/dev/null"
+            )
+            candidates.add(service)
+        if not commands:
+            return
+        try:
+            output = (
+                await self.driver.async_run_cmd_on_shell("; ".join(commands)) or ""
+            )
+        except Exception:
+            output = ""
+        recovered: t.Set[str] = set()
+        for line in output.splitlines():
+            service, sep, value = line.partition("=")
+            if sep and service in candidates and value.isdigit():
+                raw_per_service[service] = int(value)
+                recovered.add(service)
+        for service in sorted(candidates - recovered):
+            notes.append(f"{service}=cpu-counter-unavailable")
 
     def _extract_value(
         self, unit_data: t.Dict[str, str], service: str

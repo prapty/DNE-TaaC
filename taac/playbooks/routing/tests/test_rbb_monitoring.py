@@ -9,6 +9,11 @@ from taac.libs.collectors.cpu_utilization_collector import (
     CpuUtilizationSample,
     SYSTEM_CPU_KEY,
 )
+from taac.libs.collectors.systemd_state_collector import (
+    SystemdStateCollector,
+    SystemdStateSample,
+    SystemdUnitState,
+)
 from taac.tasks.rbb_resource_monitor_task import (
     RbbResourceMonitorTask,
     _count_objects,
@@ -91,20 +96,37 @@ class RbbResourceMonitorTaskTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(reader._data_get("absent"))
 
     async def test_cpu_assert_checks_system_and_every_service(self) -> None:
+        now = time.time()
         collector = CpuUtilizationCollector(
             driver=MagicMock(), services=["bgpd", "openr"], host="r1",
             tmp_path="/dev/null",
         )
         collector.rows.append(
             CpuUtilizationSample(
-                timestamp="now", epoch=time.time(),
+                timestamp="now", epoch=now,
                 per_service={SYSTEM_CPU_KEY: 45.0, "bgpd": 120.0, "openr": 80.0},
+            )
+        )
+        systemd = SystemdStateCollector(
+            driver=MagicMock(), services=["bgpd", "openr", "wedge_agent"],
+            host="r1", tmp_path="/dev/null",
+        )
+        systemd.rows.append(
+            SystemdStateSample(
+                timestamp="now", epoch=now,
+                per_service={
+                    "bgpd": SystemdUnitState("loaded", "active"),
+                    "openr": SystemdUnitState("loaded", "active"),
+                    "wedge_agent": SystemdUnitState("not-found", "inactive"),
+                },
             )
         )
         task = RbbResourceMonitorTask(hostname="r1", logger=MagicMock())
         with patch(
             "taac.tasks.rbb_resource_monitor_task.get_collector",
-            return_value=collector,
+            side_effect=lambda key: (
+                collector if key == "cpu_utilization:r1" else systemd
+            ),
         ):
             await task._assert_cpu(
                 "r1", window_seconds=30, system_threshold=90,

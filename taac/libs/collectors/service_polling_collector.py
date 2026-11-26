@@ -153,6 +153,19 @@ class ServicePollingCollector(BaseCollector):
         """
         return raw_per_service
 
+    async def _fill_missing_values(
+        self,
+        raw_per_service: t.Dict[str, t.Any],
+        unit_data_by_service: t.Dict[str, t.Dict[str, str]],
+        notes: t.List[str],
+    ) -> None:
+        """Allow subclasses to recover counters unavailable from systemd.
+
+        Some FBOSS images run without systemd CPUAccounting/MemoryAccounting,
+        so those properties are ``[not set]`` even for active units. Domain
+        collectors can gather an equivalent kernel signal in one extra call.
+        """
+
     # -- Shared implementation ----------------------------------------------
 
     def _write_header(self, f) -> None:
@@ -223,6 +236,7 @@ class ServicePollingCollector(BaseCollector):
             return raw_per_service, notes
 
         blocks_by_unit = self._parse_blocks_by_unit(output)
+        unit_data_by_service: t.Dict[str, t.Dict[str, str]] = {}
         for service in self.services:
             unit = service_to_unit[service]
             # systemd reports Id with the unit suffix applied ("bgpd" ->
@@ -237,6 +251,7 @@ class ServicePollingCollector(BaseCollector):
                 raw_per_service[service] = None
                 notes.append(f"{service}=ssh-error")
                 continue
+            unit_data_by_service[service] = unit_data
             load_state = unit_data.get("LoadState")
             # Always record a note when a monitored unit isn't loaded on this
             # DUT image, regardless of whether the subclass filters those
@@ -254,6 +269,10 @@ class ServicePollingCollector(BaseCollector):
                 raw_per_service[service] = None
                 continue
             raw_per_service[service] = self._extract_value(unit_data, service)
+
+        await self._fill_missing_values(
+            raw_per_service, unit_data_by_service, notes
+        )
 
         return raw_per_service, notes
 

@@ -37,6 +37,31 @@ def _make_driver(mem_by_service: t.Dict[str, t.Any]) -> MagicMock:
 
 
 class TestMemoryUtilizationCollector(unittest.IsolatedAsyncioTestCase):
+    async def test_rss_fallback_when_systemd_accounting_is_disabled(self) -> None:
+        driver = MagicMock()
+
+        async def _run(cmd: str) -> str:
+            if cmd.startswith("systemctl show "):
+                return (
+                    "Id=agent.service\nLoadState=loaded\nActiveState=active\n"
+                    "MemoryCurrent=[not set]\nMainPID=123"
+                )
+            if cmd.startswith("awk -v key="):
+                return "agent=4096000\n"
+            raise AssertionError(cmd)
+
+        driver.async_run_cmd_on_shell = AsyncMock(side_effect=_run)
+        driver.async_get_systemctl_service_name = AsyncMock(
+            side_effect=lambda service: service
+        )
+        collector = MemoryUtilizationCollector(
+            driver=driver, services=["agent"], host="dut1", tmp_path="/dev/null"
+        )
+
+        await collector._poll_once()
+
+        self.assertEqual(collector.rows[0].per_service["agent"], 4_096_000)
+
     async def test_poll_stores_bytes_directly(self) -> None:
         """Memory stores the raw MemoryCurrent value -- no delta."""
         driver = _make_driver({"agent": 100_000_000})
