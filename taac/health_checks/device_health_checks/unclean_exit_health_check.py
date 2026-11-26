@@ -184,7 +184,9 @@ class UncleanExitHealthCheck(AbstractDeviceHealthCheck[hc_types.BaseHealthCheckI
         ``[now - lookback_sec, now]`` (``lookback_sec=900``). Callers can
         override either endpoint via ``check_params``.
         """
-        collector = get_collector("systemd_state")
+        collector = get_collector(f"systemd_state:{obj.name}") or get_collector(
+            "systemd_state"
+        )
         if not isinstance(collector, SystemdStateCollector):
             # CollectorsTestHandler starts collectors for every OSS test
             # config, so a missing one here is unexpected. SKIP (not FAIL)

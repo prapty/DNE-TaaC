@@ -71,6 +71,23 @@ class RbbStateAuditTaskTest(unittest.IsolatedAsyncioTestCase):
     def test_task_is_registered(self) -> None:
         self.assertIs(TASK_NAME_TO_CLASS["rbb_state_audit"], RbbStateAuditTask)
 
+    async def test_all_bgp_sessions_established_passes(self) -> None:
+        driver = _driver()
+        driver.async_run_cmd_on_shell.return_value = "Peers: UP - 2, TOTAL - 2\n"
+        task = RbbStateAuditTask(hostname="rbb-r1", logger=MagicMock())
+        with patch(_DRIVER, new_callable=AsyncMock, return_value=driver):
+            await task.run({"bgp_all_established": True})
+
+    async def test_bgp_session_down_fails(self) -> None:
+        driver = _driver()
+        driver.async_run_cmd_on_shell.return_value = "Peers: UP - 1, TOTAL - 2\n"
+        task = RbbStateAuditTask(hostname="rbb-r1", logger=MagicMock())
+        with (
+            patch(_DRIVER, new_callable=AsyncMock, return_value=driver),
+            self.assertRaisesRegex(TestCaseFailure, "not every BGP session"),
+        ):
+            await task.run({"bgp_all_established": True})
+
     async def test_exact_client_route_and_fib_pass(self) -> None:
         driver = _driver()
         route = _route("2001:db8:0:2::1/128")

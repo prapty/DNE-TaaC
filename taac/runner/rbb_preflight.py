@@ -225,6 +225,7 @@ _RBB_SUITES = frozenset(
         "mysid-validation",
         "srv6-wire",
         "resilience",
+        "monitoring",
     )
 )
 
@@ -691,7 +692,9 @@ def run_preflight(
 
     if suite == "resilience":
         _validate_resilience_inputs()
-    elif suite in ("traffic-foundation", "core-ecmp", "dual-stack-traffic"):
+    elif suite in (
+        "traffic-foundation", "core-ecmp", "dual-stack-traffic", "monitoring"
+    ):
         _validate_traffic_foundation_inputs()
         if suite == "core-ecmp":
             _validate_core_ecmp_inputs()

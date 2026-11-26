@@ -43,6 +43,8 @@ from taac.libs.collectors.service_polling_collector import (
 
 logger = logging.getLogger(__name__)
 
+SYSTEM_CPU_KEY = "__system__"
+
 
 @dataclass
 class CpuUtilizationSample:
@@ -90,8 +92,37 @@ class CpuUtilizationCollector(ServicePollingCollector):
             interval_sec=interval_sec,
         )
         self._last_ns: t.Dict[str, t.Optional[int]] = dict.fromkeys(services)
+        self._last_system_ticks: t.Optional[t.Tuple[int, int]] = None
         self._last_wall: t.Optional[float] = None
         self.rows: t.List[CpuUtilizationSample] = []
+
+    async def _sample_all(self) -> t.Tuple[t.Dict[str, t.Any], t.List[str]]:
+        """Sample services plus normalized whole-system CPU utilization.
+
+        ``CPUUsageNSec`` is the right signal for individual systemd units, but
+        TC-91 also requires the aggregate CPU load.  Linux exposes that as
+        cumulative busy/total ticks in the first line of ``/proc/stat``.  Keep
+        the raw tuple in the same collector row so both signals have identical
+        window semantics.
+        """
+        raw, notes = await super()._sample_all()
+        try:
+            output = (
+                await self.driver.async_run_cmd_on_shell(
+                    "sed -n '1p' /proc/stat"
+                )
+                or ""
+            )
+            fields = output.split()
+            if len(fields) < 5 or fields[0] != "cpu":
+                raise ValueError("invalid /proc/stat cpu row")
+            ticks = [int(value) for value in fields[1:]]
+            idle = ticks[3] + (ticks[4] if len(ticks) > 4 else 0)
+            raw[SYSTEM_CPU_KEY] = (sum(ticks) - idle, sum(ticks))
+        except Exception:
+            raw[SYSTEM_CPU_KEY] = None
+            notes.append(f"{SYSTEM_CPU_KEY}=ssh-error")
+        return raw, notes
 
     def _systemd_properties(self) -> t.List[str]:
         return ["LoadState", "ActiveState", "CPUUsageNSec"]
@@ -116,7 +147,7 @@ class CpuUtilizationCollector(ServicePollingCollector):
         )
 
     def _transform_per_service(
-        self, raw_per_service: t.Dict[str, t.Optional[int]], poll_wall: float
+        self, raw_per_service: t.Dict[str, t.Any], poll_wall: float
     ) -> t.Dict[str, t.Optional[float]]:
         """Turn each service's raw cumulative CPUUsageNSec into a per-interval
         CPU% via delta against the previous poll's sample."""
@@ -142,5 +173,18 @@ class CpuUtilizationCollector(ServicePollingCollector):
             delta_ns = max(0, cpu_ns - prev_ns)
             per_service_pct[service] = (delta_ns / 1e9) / wall_delta * 100.0
 
+        system_ticks = raw_per_service.get(SYSTEM_CPU_KEY)
+        previous_ticks = self._last_system_ticks
+        self._last_system_ticks = system_ticks
+        per_service_pct[SYSTEM_CPU_KEY] = None
+        if system_ticks is not None and previous_ticks is not None:
+            busy_delta = max(0, system_ticks[0] - previous_ticks[0])
+            total_delta = max(0, system_ticks[1] - previous_ticks[1])
+            if total_delta:
+                per_service_pct[SYSTEM_CPU_KEY] = busy_delta / total_delta * 100.0
+
         self._last_wall = poll_wall
         return per_service_pct
+
+
+__all__ = ["CpuUtilizationCollector", "CpuUtilizationSample", "SYSTEM_CPU_KEY"]

@@ -200,6 +200,7 @@ from taac.tasks.rbb_ixia_bgp_learned_routes_task import (
 from taac.tasks.rbb_ixia_capability_task import RbbIxiaCapabilityTask
 from taac.tasks.rbb_openr_core_path_task import RbbOpenrCorePathTask
 from taac.tasks.rbb_recursive_route_task import RbbRecursiveRouteTask
+from taac.tasks.rbb_resource_monitor_task import RbbResourceMonitorTask
 from taac.tasks.rbb_split_agent_recovery_task import (
     RbbSplitAgentRecoveryTask,
 )
@@ -292,6 +293,7 @@ TASK_REGISTRY: t.List[t.Type[BaseTask]] = [
     RbbIxiaCapabilityTask,
     RbbOpenrCorePathTask,
     RbbRecursiveRouteTask,
+    RbbResourceMonitorTask,
     RbbSrv6CounterDeltaTask,
     RbbSrv6CaptureMirrorTask,
     RbbSrv6DirectRouteTask,

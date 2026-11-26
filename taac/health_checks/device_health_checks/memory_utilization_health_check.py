@@ -602,7 +602,9 @@ class MemoryUtilizationHealthCheck(
         to ``[now - lookback_sec, now]`` (default ``lookback_sec=900``).
         Callers can override either endpoint via ``check_params``.
         """
-        collector = get_collector("memory_utilization")
+        collector = get_collector(f"memory_utilization:{obj.name}") or get_collector(
+            "memory_utilization"
+        )
         if not isinstance(collector, MemoryUtilizationCollector):
             # CollectorsTestHandler starts collectors for every OSS test
             # config, so a missing one here is unexpected. SKIP (not FAIL) per

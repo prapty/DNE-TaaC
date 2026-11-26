@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 from taac.libs.collectors.cpu_utilization_collector import (
     CpuUtilizationCollector,
+    SYSTEM_CPU_KEY,
 )
 
 
@@ -37,6 +38,24 @@ def _make_driver(cpu_ns_by_service: t.Dict[str, t.Any]) -> MagicMock:
 
 
 class TestCpuUtilizationCollector(unittest.IsolatedAsyncioTestCase):
+    async def test_system_cpu_uses_proc_stat_busy_fraction(self) -> None:
+        driver = _make_driver({"agent": 1_000_000_000})
+        service_run = driver.async_run_cmd_on_shell.side_effect
+        proc_rows = iter(("cpu  10 0 10 80 0 0 0 0", "cpu  30 0 20 150 0 0 0 0"))
+
+        async def _run(cmd: str) -> str:
+            if cmd == "sed -n '1p' /proc/stat":
+                return next(proc_rows)
+            return await service_run(cmd)
+
+        driver.async_run_cmd_on_shell = AsyncMock(side_effect=_run)
+        collector = CpuUtilizationCollector(
+            driver=driver, services=["agent"], host="dut1", tmp_path="/dev/null"
+        )
+        await collector._poll_once()
+        await collector._poll_once()
+        self.assertAlmostEqual(collector.rows[-1].per_service[SYSTEM_CPU_KEY], 30.0)
+
     async def test_first_poll_produces_none_values(self) -> None:
         """First poll has no baseline -- per_service values should all be None."""
         driver = _make_driver({"agent": 1_000_000_000})

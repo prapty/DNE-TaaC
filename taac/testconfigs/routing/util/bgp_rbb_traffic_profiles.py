@@ -188,8 +188,8 @@ class RbbTrafficFoundationProfile:
     correlate_counters: bool = False
 
     def __post_init__(self) -> None:
-        if not re.fullmatch(r"phase1:TC-[0-9]+", self.testplan_id):
-            raise ValueError(f"invalid Phase-1 testplan ID {self.testplan_id!r}")
+        if not re.fullmatch(r"phase[12]:TC-[0-9]+", self.testplan_id):
+            raise ValueError(f"invalid testplan ID {self.testplan_id!r}")
         if not self.playbook_name.strip() or not self.title.strip():
             raise ValueError("RBB traffic profile requires a playbook name and title")
         if not self.routes and not self.ixia_received_routes and not self.directions:

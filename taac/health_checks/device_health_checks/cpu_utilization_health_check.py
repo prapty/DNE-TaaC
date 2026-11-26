@@ -457,7 +457,9 @@ class CpuUtilizationHealthCheck(AbstractDeviceHealthCheck[hc_types.BaseHealthChe
         use ``[now - lookback_sec, now]`` (default ``lookback_sec=900``).
         Callers can override either endpoint via ``check_params``.
         """
-        collector = get_collector("cpu_utilization")
+        collector = get_collector(f"cpu_utilization:{obj.name}") or get_collector(
+            "cpu_utilization"
+        )
         if not isinstance(collector, CpuUtilizationCollector):
             # CollectorsTestHandler starts collectors for every OSS test
             # config, so a missing one here is unexpected. SKIP (not FAIL) per

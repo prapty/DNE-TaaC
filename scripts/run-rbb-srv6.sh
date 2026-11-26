@@ -40,7 +40,7 @@ Usage: ./scripts/run-rbb-srv6.sh [OPTIONS] [-- RUNNER_ARGS...]
   --suite NAME        Select all, base (default), state-audit,
                       named-nhg-lifecycle, traffic-foundation, core-ecmp,
                       dual-stack-traffic, bgp-policy-lifecycle, tail-decap, mysid-validation,
-                      srv6-wire, or resilience.
+                      srv6-wire, resilience, or monitoring.
   --setup-duts        Temporarily bootstrap core ports, OpenR, iBGP, and SRv6.
   --with-traffic      Run the complete SRv6 qualification with live IXIA traffic.
   --setup-dut-edges
@@ -62,6 +62,7 @@ Examples:
   ./scripts/run-rbb-srv6.sh --suite mysid-validation --with-traffic
   ./scripts/run-rbb-srv6.sh --suite srv6-wire --with-traffic
   ./scripts/run-rbb-srv6.sh --suite resilience --with-traffic
+  ./scripts/run-rbb-srv6.sh --suite monitoring --with-traffic
   ./scripts/run-rbb-srv6.sh --image localhost/fboss-taac:latest --check
   ./scripts/run-rbb-srv6.sh --setup-duts --with-traffic --setup-dut-edges
   ./scripts/run-rbb-srv6.sh --config-dir /secure/rbb-lab --with-traffic
@@ -204,11 +205,16 @@ case "$SUITE" in
         PLAYBOOK=""
         SUITE_REQUIRES_TRAFFIC=1
         ;;
+    monitoring)
+        TEST_CONFIG="/workspace/examples/rbb_monitoring_config.py"
+        PLAYBOOK=""
+        SUITE_REQUIRES_TRAFFIC=1
+        ;;
     *)
         echo "Error: unknown suite '$SUITE'" >&2
         echo "Choose all, base, state-audit, named-nhg-lifecycle," >&2
         echo "traffic-foundation, core-ecmp, dual-stack-traffic, bgp-policy-lifecycle," >&2
-        echo "tail-decap, mysid-validation, srv6-wire, or resilience." >&2
+        echo "tail-decap, mysid-validation, srv6-wire, resilience, or monitoring." >&2
         exit 2
         ;;
 esac
@@ -350,6 +356,7 @@ if [[ "$SUITE" == "all" ]]; then
         mysid-validation
         srv6-wire
         resilience
+        monitoring
     )
     ALL_PASSED_SUITES=()
     ALL_FAILED_SUITES=()

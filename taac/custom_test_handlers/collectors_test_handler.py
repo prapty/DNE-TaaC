@@ -33,9 +33,10 @@ Registry key convention (matches what the health checks look for):
   (``UncleanExitHealthCheck`` today; future: ``SystemctlActiveState`` /
   ``ServiceRestart``)
 
-Only the first DUT with ``operating_system == "FBOSS"`` gets collectors
-attached; the health checks are per-device and only one collector is
-registered per name.
+Every FBOSS DUT gets collectors.  Host-qualified registry keys prevent a
+multi-DUT test from accidentally evaluating R1 samples for R2.  The legacy
+unqualified keys remain aliases for the first DUT for existing single-DUT
+callers.
 """
 
 import typing as t
@@ -94,9 +95,9 @@ class CollectorsTestHandler(BaseCustomTestHandler):
             for device in self.test_topology.devices
             if device.attributes.operating_system == "FBOSS"
         ]
-        self._cpu_collector: t.Optional[CpuUtilizationCollector] = None
-        self._memory_collector: t.Optional[MemoryUtilizationCollector] = None
-        self._systemd_state_collector: t.Optional[SystemdStateCollector] = None
+        self._cpu_collectors: t.Dict[str, CpuUtilizationCollector] = {}
+        self._memory_collectors: t.Dict[str, MemoryUtilizationCollector] = {}
+        self._systemd_state_collectors: t.Dict[str, SystemdStateCollector] = {}
 
     async def async_test_setUp(self) -> None:
         if not self._fboss_devices:
@@ -106,84 +107,77 @@ class CollectorsTestHandler(BaseCustomTestHandler):
             )
             return
 
-        # Only the first DUT gets collectors. Multi-DUT collector support is
-        # out of scope for the initial wiring — each named registry slot only
-        # holds one collector, and the OSS health checks target a single DUT
-        # per invocation.
-        dut = self._fboss_devices[0]
-        driver = await async_get_device_driver(dut)
         services = list(DEFAULT_SERVICE_NAMES)
-
-        self.logger.info(
-            f"CollectorsTestHandler: starting CPU + memory + systemd-state "
-            f"collectors on {dut} "
-            f"(services={services}, interval={DEFAULT_POLL_INTERVAL_SEC}s)"
-        )
-
-        cpu = CpuUtilizationCollector(
-            driver=driver,
-            services=services,
-            host=dut,
-            interval_sec=DEFAULT_POLL_INTERVAL_SEC,
-        )
-        cpu.start()
-        register_collector("cpu_utilization", cpu)
-        self._cpu_collector = cpu
-
-        mem = MemoryUtilizationCollector(
-            driver=driver,
-            services=services,
-            host=dut,
-            interval_sec=DEFAULT_POLL_INTERVAL_SEC,
-        )
-        mem.start()
-        register_collector("memory_utilization", mem)
-        self._memory_collector = mem
-
-        systemd_state = SystemdStateCollector(
-            driver=driver,
-            services=services,
-            host=dut,
-            interval_sec=DEFAULT_POLL_INTERVAL_SEC,
-        )
-        systemd_state.start()
-        register_collector("systemd_state", systemd_state)
-        self._systemd_state_collector = systemd_state
+        for index, dut in enumerate(self._fboss_devices):
+            driver = await async_get_device_driver(dut)
+            self.logger.info(
+                f"CollectorsTestHandler: starting CPU + memory + systemd-state "
+                f"collectors on {dut} "
+                f"(services={services}, interval={DEFAULT_POLL_INTERVAL_SEC}s)"
+            )
+            cpu = CpuUtilizationCollector(
+                driver=driver, services=services, host=dut,
+                interval_sec=DEFAULT_POLL_INTERVAL_SEC,
+            )
+            mem = MemoryUtilizationCollector(
+                driver=driver, services=services, host=dut,
+                interval_sec=DEFAULT_POLL_INTERVAL_SEC,
+            )
+            systemd_state = SystemdStateCollector(
+                driver=driver, services=services, host=dut,
+                interval_sec=DEFAULT_POLL_INTERVAL_SEC,
+            )
+            for name, collector in (
+                ("cpu_utilization", cpu),
+                ("memory_utilization", mem),
+                ("systemd_state", systemd_state),
+            ):
+                collector.start()
+                register_collector(f"{name}:{dut}", collector)
+                if index == 0:
+                    register_collector(name, collector)
+            self._cpu_collectors[dut] = cpu
+            self._memory_collectors[dut] = mem
+            self._systemd_state_collectors[dut] = systemd_state
 
     async def async_test_tearDown(self) -> None:
         # Stop the collectors first, THEN unregister — stopping while they're
         # still registered ensures late queries (from a straggler postcheck)
         # at least see the final rows before the slots empty. Only this
-        # handler's own two keys are dropped: the registry is shared, so
+        # handler's own keys are dropped: the registry is shared, so
         # clear_collectors() here would discard other handlers' collectors
         # and reset the runner's test-case start timestamp.
-        if self._cpu_collector is not None:
+        for collector in self._cpu_collectors.values():
             try:
-                await self._cpu_collector.stop()
+                await collector.stop()
             except Exception as e:
                 self.logger.warning(
                     f"CollectorsTestHandler: CPU collector stop() failed: {e}"
                 )
-            self._cpu_collector = None
+        self._cpu_collectors.clear()
 
-        if self._memory_collector is not None:
+        for collector in self._memory_collectors.values():
             try:
-                await self._memory_collector.stop()
+                await collector.stop()
             except Exception as e:
                 self.logger.warning(
                     f"CollectorsTestHandler: memory collector stop() failed: {e}"
                 )
-            self._memory_collector = None
+        self._memory_collectors.clear()
 
-        if self._systemd_state_collector is not None:
+        for collector in self._systemd_state_collectors.values():
             try:
-                await self._systemd_state_collector.stop()
+                await collector.stop()
             except Exception as e:
                 self.logger.warning(
                     f"CollectorsTestHandler: systemd_state collector stop() failed: {e}"
                 )
-            self._systemd_state_collector = None
+        self._systemd_state_collectors.clear()
 
         unregister_collector("cpu_utilization")
         unregister_collector("memory_utilization")
         unregister_collector("systemd_state")
+        for dut in self._fboss_devices:
+            unregister_collector(f"cpu_utilization:{dut}")
+            unregister_collector(f"memory_utilization:{dut}")
+            unregister_collector(f"systemd_state:{dut}")

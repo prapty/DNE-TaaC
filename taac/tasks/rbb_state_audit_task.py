@@ -390,6 +390,7 @@ class RbbStateAuditTask(BaseTask):
                 "mysids",
                 "active_services",
                 "interfaces_up",
+                "bgp_all_established",
                 "timeout_seconds",
                 "poll_interval_seconds",
             },
@@ -441,9 +442,12 @@ class RbbStateAuditTask(BaseTask):
         mysids = [_normalize_mysid(raw) for raw in params.get("mysids", [])]
         services = [_service(value) for value in params.get("active_services", [])]
         interfaces = [str(value).strip() for value in params.get("interfaces_up", [])]
+        bgp_all_established = params.get("bgp_all_established", False)
+        if not isinstance(bgp_all_established, bool):
+            raise ValueError("bgp_all_established must be a JSON boolean")
         if any(not interface for interface in interfaces):
             raise ValueError("interfaces_up entries must be non-empty")
-        if not any((routes, ndp, mysids, services, interfaces)):
+        if not any((routes, ndp, mysids, services, interfaces, bgp_all_established)):
             raise ValueError("rbb_state_audit requires at least one assertion")
 
         driver = await async_get_device_driver(hostname)
@@ -609,6 +613,18 @@ class RbbStateAuditTask(BaseTask):
                 failures.append(
                     f"interfaces are missing or not Up: {down}; observed={states}"
                 )
+
+        if bgp_all_established:
+            output = await driver.async_run_cmd_on_shell("fboss2 show bgp summary") or ""
+            match = re.search(r"Peers:\s+UP\s+-\s+(\d+),\s+TOTAL\s+-\s+(\d+)", output)
+            if not match:
+                failures.append("BGP summary did not expose UP/TOTAL peer counts")
+            else:
+                up, total = (int(match.group(1)), int(match.group(2)))
+                if total < 1 or up != total:
+                    failures.append(
+                        f"not every BGP session is established: UP={up}, TOTAL={total}"
+                    )
 
         if mysids:
             output = await driver.async_run_cmd_on_shell("fboss2 show mysid") or ""

@@ -91,7 +91,9 @@ class SystemctlActiveStateHealthCheck(
         service_names: t.Sequence[str],
         check_params: t.Dict[str, t.Any],
     ) -> hc_types.HealthCheckResult:
-        collector = get_collector("systemd_state")
+        collector = get_collector(f"systemd_state:{obj.name}") or get_collector(
+            "systemd_state"
+        )
         if not isinstance(collector, SystemdStateCollector):
             self.logger.warning(
                 "No SystemdStateCollector registered under 'systemd_state' -- "
