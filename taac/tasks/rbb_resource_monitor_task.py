@@ -500,10 +500,13 @@ class RbbResourceMonitorTask(BaseTask):
                             nextHops=[binding_next_hop],
                         )
                     )
-                    owned.add(address)
-            self._data[ownership_key] = tuple(sorted(owned))
             if additions:
                 await agent.addMySidEntries(additions)
+                owned.update(
+                    ipaddress.ip_address(entry.mySid.prefixAddress.addr).compressed
+                    for entry in additions
+                )
+                self._data[ownership_key] = tuple(sorted(owned))
 
     async def _cleanup_mysids(self, hostname: str) -> None:
         driver = await async_get_device_driver(hostname)
