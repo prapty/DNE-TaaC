@@ -77,6 +77,19 @@ class RbbResourceParserTest(unittest.TestCase):
 
 
 class RbbResourceMonitorTaskTest(unittest.IsolatedAsyncioTestCase):
+    async def test_shared_data_is_read_without_dict_get(self) -> None:
+        shared = {}
+        writer = RbbResourceMonitorTask(
+            hostname="r1", logger=MagicMock(), shared_data=shared
+        )
+        reader = RbbResourceMonitorTask(
+            hostname="r1", logger=MagicMock(), shared_data=shared
+        )
+        writer._data["baseline"] = {"epoch": 1}
+
+        self.assertEqual(reader._data_get("baseline"), {"epoch": 1})
+        self.assertIsNone(reader._data_get("absent"))
+
     async def test_cpu_assert_checks_system_and_every_service(self) -> None:
         collector = CpuUtilizationCollector(
             driver=MagicMock(), services=["bgpd", "openr"], host="r1",

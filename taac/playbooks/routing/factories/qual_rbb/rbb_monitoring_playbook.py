@@ -89,6 +89,8 @@ def create_tc36_mysid_resource_playbook(topology: RbbTopology) -> Playbook:
                     "program_mysids",
                     f"[TC-36:{host}] program {scale} test MySIDs",
                     target_count=scale,
+                    srv6_segments=list(SRV6_3_USIDS_PROFILE.encap_usids),
+                    srv6_tunnel_id=C.SRV6_TUNNEL_ID,
                 )
             )
         steps.append(
@@ -203,13 +205,6 @@ def create_tc91_cpu_monitoring_playbook(topology: RbbTopology) -> Playbook:
         r1_hostname=topology.r1.hostname, r2_hostname=topology.r2.hostname,
     )
     stages = list(playbook.stages)
-    stages.insert(
-        1,
-        create_steps_stage(
-            steps=[_direct_route(topology.r1.hostname, "install")],
-            description="phase2:TC-91 route/NHG/SRv6 programming",
-        ),
-    )
     stages.append(
         create_steps_stage(
             steps=[
@@ -229,7 +224,6 @@ def create_tc91_cpu_monitoring_playbook(topology: RbbTopology) -> Playbook:
                     )
                     for host in (topology.r1.hostname, topology.r2.hostname)
                 ],
-                _direct_route(topology.r1.hostname, "delete"),
             ],
             description="phase2:TC-91 CPU evidence",
         )
@@ -240,10 +234,7 @@ def create_tc91_cpu_monitoring_playbook(topology: RbbTopology) -> Playbook:
             "during route convergence and bidirectional traffic"
         ),
         stages=stages,
-        cleanup_steps=[
-            *(playbook.cleanup_steps or []),
-            _direct_route(topology.r1.hostname, "delete"),
-        ],
+        cleanup_steps=list(playbook.cleanup_steps or []),
     )
 
 

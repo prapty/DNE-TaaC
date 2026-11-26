@@ -72,7 +72,17 @@ _RESOURCE_GROUPS: t.Mapping[str, tuple[str, ...]] = {
         "lpm_ipv6_free",
         "lpm_ipv4_free",
     ),
-    "em": ("em_entries_free", "em_entries_used", "em_entries_max"),
+    # Broadcom platforms report exact-match utilization through the L3 host
+    # table counters.  Other platforms expose the generic em_entries_* names.
+    # Either family is authoritative EM-capacity evidence.
+    "em": (
+        "em_entries_free",
+        "em_entries_used",
+        "em_entries_max",
+        "l3_host_free",
+        "l3_host_used",
+        "l3_host_max",
+    ),
     "resolution": (
         "l3_nexthops_free",
         "l3_nexthops_used",
@@ -123,6 +133,16 @@ class RbbResourceMonitorTask(BaseTask):
     """Capture/compare resource snapshots and validate collector CPU peaks."""
 
     NAME = "rbb_resource_monitor"
+
+    def _data_get(self, key: str, default: t.Any = None) -> t.Any:
+        """Read task data through the shared-data mapping abstraction.
+
+        ``BaseTask._data`` can be a ``_SharedDataView``.  It deliberately
+        overrides ``__contains__`` and ``__getitem__``, while ``dict.get``
+        would inspect the empty wrapper dictionary itself and lose values
+        written by an earlier registered-task instance.
+        """
+        return self._data[key] if key in self._data else default
 
     async def _snapshot(
         self, hostname: str, required_groups: t.Sequence[str]
@@ -191,7 +211,7 @@ class RbbResourceMonitorTask(BaseTask):
         required_groups: t.Sequence[str],
     ) -> None:
         key = self._snapshot_key(hostname, baseline_label)
-        baseline = self._data.get(key)
+        baseline = self._data_get(key)
         if not isinstance(baseline, dict):
             raise TestCaseFailure(
                 f"{hostname}: resource baseline {baseline_label!r} was not captured"
@@ -282,7 +302,7 @@ class RbbResourceMonitorTask(BaseTask):
         system_cpu_threshold: float,
         service_cpu_threshold: float,
     ) -> None:
-        baseline = self._data.get(f"rbb_health:{hostname}:{label}")
+        baseline = self._data_get(f"rbb_health:{hostname}:{label}")
         if not isinstance(baseline, dict):
             raise TestCaseFailure(f"{hostname}: health baseline {label!r} is missing")
         start, end = float(baseline["epoch"]), time.time()
@@ -346,25 +366,58 @@ class RbbResourceMonitorTask(BaseTask):
             service_threshold=service_cpu_threshold,
         )
 
-    async def _program_mysids(self, hostname: str, target_count: int) -> None:
+    async def _program_mysids(
+        self,
+        hostname: str,
+        target_count: int,
+        srv6_segments: t.Sequence[str],
+        srv6_tunnel_id: str,
+    ) -> None:
         if target_count < 1 or target_count > 64:
             raise ValueError("target_count must be in 1..64")
         driver = await async_get_device_driver(hostname)
         from facebook.network.Address.types import BinaryAddress, IPPrefix
-        from neteng.fboss.common.types import MySidType
+        from neteng.fboss.common.types import MySidType, NextHopThrift, TunnelType
         from neteng.fboss.ctrl.types import MySidEntry
+
+        from taac.tasks.rbb_srv6_direct_route_task import _build_srv6_next_hop
+
+        if not srv6_segments:
+            raise ValueError("program_mysids requires at least one SRv6 segment")
+        segment_addrs = [
+            BinaryAddress(addr=ipaddress.ip_address(segment).packed)
+            for segment in srv6_segments
+        ]
 
         prefixes = [
             ipaddress.ip_network(f"fdad:ffff:fffe::{index}/128")
             for index in range(1, target_count + 1)
         ]
         ownership_key = f"rbb_resource_monitor:{hostname}:mysids"
-        owned: set[str] = set(self._data.get(ownership_key, ()))
+        owned: set[str] = set(self._data_get(ownership_key, ()))
         async with driver.async_agent_client as agent:
             existing = {
                 ipaddress.ip_address(entry.mySid.prefixAddress.addr).compressed
                 for entry in await agent.getMySidEntries()
             }
+            source_next_hop = None
+            for entry in await agent.getMySidEntries():
+                candidates = getattr(entry, "nextHops", None) or ()
+                if candidates:
+                    source_next_hop = candidates[0]
+                    break
+            if source_next_hop is None:
+                raise TestCaseFailure(
+                    f"{hostname}: no configured MySID next hop is available "
+                    "to resolve test-owned binding MySIDs"
+                )
+            binding_next_hop = _build_srv6_next_hop(
+                NextHopThrift,
+                TunnelType.SRV6_ENCAP,
+                source_next_hop,
+                segment_addrs,
+                srv6_tunnel_id,
+            )
             additions = []
             for prefix in prefixes:
                 address = prefix.network_address.compressed
@@ -375,14 +428,14 @@ class RbbResourceMonitorTask(BaseTask):
                 if address not in existing:
                     additions.append(
                         MySidEntry(
-                            type=MySidType.DECAPSULATE_AND_LOOKUP,
+                            type=MySidType.BINDING_MICRO_SID,
                             mySid=IPPrefix(
                                 prefixAddress=BinaryAddress(
                                     addr=prefix.network_address.packed
                                 ),
                                 prefixLength=prefix.prefixlen,
                             ),
-                            nextHops=[],
+                            nextHops=[binding_next_hop],
                         )
                     )
                     owned.add(address)
@@ -395,7 +448,7 @@ class RbbResourceMonitorTask(BaseTask):
         from facebook.network.Address.types import BinaryAddress, IPPrefix
 
         ownership_key = f"rbb_resource_monitor:{hostname}:mysids"
-        owned = set(self._data.get(ownership_key, ()))
+        owned = set(self._data_get(ownership_key, ()))
         if not owned:
             return
         prefixes = [
@@ -436,7 +489,20 @@ class RbbResourceMonitorTask(BaseTask):
                 required_groups=required_groups,
             )
         elif action == "program_mysids":
-            await self._program_mysids(hostname, int(params.get("target_count", 0)))
+            segments = params.get("srv6_segments")
+            tunnel_id = params.get("srv6_tunnel_id")
+            if not isinstance(segments, list) or not all(
+                isinstance(segment, str) for segment in segments
+            ):
+                raise ValueError("srv6_segments must be a JSON string list")
+            if not isinstance(tunnel_id, str) or not tunnel_id:
+                raise ValueError("srv6_tunnel_id must be a non-empty string")
+            await self._program_mysids(
+                hostname,
+                int(params.get("target_count", 0)),
+                segments,
+                tunnel_id,
+            )
         elif action == "cleanup_mysids":
             try:
                 await self._cleanup_mysids(hostname)
