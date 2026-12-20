@@ -43,6 +43,9 @@ Usage: ./scripts/run-rbb-srv6.sh [OPTIONS] [-- RUNNER_ARGS...]
                       srv6-wire, resilience, or monitoring.
   --setup-duts        Temporarily bootstrap core ports, OpenR, iBGP, and SRv6.
   --with-traffic      Run the complete SRv6 qualification with live IXIA traffic.
+  --log-verification-values
+                      Log observed values at supported verification gates.
+                      --log-route-values is an alias.
   --setup-dut-edges
                       Temporarily configure the DUT side of selected IXIA links.
   --                  Pass remaining arguments to the OSS TAAC runner.
@@ -72,6 +75,7 @@ EOF
 INIT_ONLY=0
 CHECK_ONLY=0
 WITH_TRAFFIC=0
+LOG_ROUTE_VALUES=0
 CONFIGURE_EDGES=0
 SETUP_DUTS=0
 SUITE="base"
@@ -118,6 +122,10 @@ while [[ $# -gt 0 ]]; do
             ;;
         --with-traffic)
             WITH_TRAFFIC=1
+            shift
+            ;;
+        --log-verification-values|--log-route-values)
+            LOG_ROUTE_VALUES=1
             shift
             ;;
         --setup-duts)
@@ -249,6 +257,7 @@ fi
 
 if [[ "$INIT_ONLY" -eq 1 ]]; then
     if [[ "$CHECK_ONLY" -eq 1 || "$WITH_TRAFFIC" -eq 1 || \
+        "$LOG_ROUTE_VALUES" -eq 1 || \
         "$CONFIGURE_EDGES" -eq 1 || "$SETUP_DUTS" -eq 1 || \
         "$SUITE_SET" -eq 1 || "$IMAGE_SET" -eq 1 || \
         ${#RUNNER_ARGS[@]} -gt 0 ]]; then
@@ -329,6 +338,9 @@ if [[ "$SUITE" == "all" ]]; then
     trap 'echo; echo "Terminated; stopping the SRv6 all-suite run." >&2; exit 143' TERM
 
     ALL_COMMON_ARGS=(--config-dir "$LOCAL_DIR")
+    if [[ "$LOG_ROUTE_VALUES" -eq 1 ]]; then
+        ALL_COMMON_ARGS+=(--log-verification-values)
+    fi
     if [[ "$CHECK_ONLY" -eq 1 ]]; then
         ALL_COMMON_ARGS+=(--check)
     fi
@@ -426,6 +438,7 @@ fi
 # values from an earlier run. The Docker helper forwards these variables after
 # the profile, so these explicit 0/1 values take precedence.
 export TAAC_RBB_INCLUDE_TRAFFIC="$WITH_TRAFFIC"
+export TAAC_RBB_LOG_ROUTE_VALUES="$LOG_ROUTE_VALUES"
 export TAAC_RBB_EDGE_EBGP="$CONFIGURE_EDGES"
 export TAAC_RBB_SETUP_DUTS="$SETUP_DUTS"
 
